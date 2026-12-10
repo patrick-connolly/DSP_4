@@ -8,7 +8,7 @@ class IIR2Filter:
     """
 
     def __init__(self, sos):
-        # Plain floats: arithmetic on numpy scalars is about 4x slower.
+        # Plain floats: numpy scalars are about 2x slower, indexing numpy arrays 4x (benchmark.py).
         self.b0, self.b1, self.b2, _, self.a1, self.a2 = map(float, sos)
         self.w1 = self.w2 = 0.0  # delay line
 

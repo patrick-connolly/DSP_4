@@ -42,9 +42,12 @@ class ScrollingPlot:
 
 
 port = sys.argv[1] if len(sys.argv) > 1 else Arduino.AUTODETECT
-plot = ScrollingPlot()
-board = Arduino(port)
 try:
+    board = Arduino(port)
+except Exception as error:
+    sys.exit(f"Could not connect to the Arduino: {error}")
+try:
+    plot = ScrollingPlot()
     board.samplingOn(1000 // FS)  # whole milliseconds, so FS must divide 1000
     for channel in range(len(AXES)):
         board.analog[channel].register_callback(plot.callback(channel))

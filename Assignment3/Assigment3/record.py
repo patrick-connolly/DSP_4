@@ -14,7 +14,10 @@ filename = sys.argv[1]
 duration = float(sys.argv[2]) if len(sys.argv) > 2 else 60
 data = [[], [], []]
 
-board = Arduino(Arduino.AUTODETECT)
+try:
+    board = Arduino(Arduino.AUTODETECT)
+except Exception as error:
+    sys.exit(f"Could not connect to the Arduino: {error}")
 try:
     board.samplingOn(1000 // FS)
     for channel in range(3):
