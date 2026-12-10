@@ -1,6 +1,6 @@
-"""Real-time scope for one Arduino analogue input, using pyFirmata2.
+"""Real-time scope for the three ADXL335 accelerometer axes, using pyFirmata2.
 
-The Arduino must be running StandardFirmata.
+The Arduino must run the stock StandardFirmata (57600 baud, 5 V analogue reference).
 Usage: python realtime_scope.py [serial port]   (the port is auto-detected if omitted)
 """
 import sys
@@ -8,40 +8,47 @@ import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.animation as animation
 from pyfirmata2 import Arduino
+from adxl335 import to_g
 
-FS = 100         # sampling rate (Hz); the sampling interval is 1000/FS ms, minimum 1 ms
-CHANNEL = 0      # analogue input A0
-WINDOW = 5 * FS  # number of samples on screen (5 s)
+FS = 500          # sampling rate (Hz); 57600 baud carries 3 channels up to ~650 Hz
+WINDOW = 10 * FS  # number of samples on screen (10 s)
+AXES = "XYZ"      # analogue inputs A0, A1, A2
 
 
 class ScrollingPlot:
     def __init__(self):
         self.fig, self.ax = plt.subplots()
-        self.buffer = np.zeros(WINDOW)
-        self.line, = self.ax.plot(np.arange(-WINDOW, 0) / FS, self.buffer)
-        self.ax.set(xlabel="time (s)", ylabel=f"A{CHANNEL} (1 = 5 V)", ylim=(0, 1))
-        self.new_samples = []
+        t = np.arange(-WINDOW, 0) / FS
+        self.buffers = [np.zeros(WINDOW) for _ in AXES]
+        self.lines = [self.ax.plot(t, buf, label=name)[0] for name, buf in zip(AXES, self.buffers)]
+        self.ax.set(xlabel="time (s)", ylabel="acceleration (g)", ylim=(-3, 3))
+        self.ax.legend(loc="upper left")
+        self.new_samples = [[] for _ in AXES]
         self.ani = animation.FuncAnimation(self.fig, self.update, interval=50, cache_frame_data=False)
 
-    def add_sample(self, value):
-        # Called by pyFirmata2's serial thread for every sample.
-        self.new_samples.append(value)
+    def callback(self, channel):
+        def add_sample(value):
+            # Called by pyFirmata2's serial thread for every sample.
+            self.new_samples[channel].append(to_g(value, channel))
+        return add_sample
 
     def update(self, _frame):
-        # Swap in an empty list first so samples arriving meanwhile aren't lost.
-        new, self.new_samples = self.new_samples, []
-        self.buffer = np.append(self.buffer, new)[-WINDOW:]
-        self.line.set_ydata(self.buffer)
-        return self.line,
+        for i in range(len(AXES)):
+            # Swap in an empty list first so samples arriving meanwhile aren't lost.
+            new, self.new_samples[i] = self.new_samples[i], []
+            self.buffers[i] = np.append(self.buffers[i], new)[-WINDOW:]
+            self.lines[i].set_ydata(self.buffers[i])
+        return self.lines
 
 
 port = sys.argv[1] if len(sys.argv) > 1 else Arduino.AUTODETECT
 plot = ScrollingPlot()
 board = Arduino(port)
 try:
-    board.samplingOn(1000 / FS)
-    board.analog[CHANNEL].register_callback(plot.add_sample)
-    board.analog[CHANNEL].enable_reporting()
+    board.samplingOn(1000 // FS)  # whole milliseconds, so FS must divide 1000
+    for channel in range(len(AXES)):
+        board.analog[channel].register_callback(plot.callback(channel))
+        board.analog[channel].enable_reporting()
     plt.show()
 finally:
     board.exit()  # always release the serial port
