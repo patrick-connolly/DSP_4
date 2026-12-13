@@ -56,6 +56,9 @@
   \fbox{\begin{minipage}[c][#1][c]{\dimexpr\linewidth-2\fboxsep-2\fboxrule}
     \centering\fillin{#2}\end{minipage}}}
 
+% Setup photo from figures/, or a placeholder where the photos are not available
+\newcommand{\setupphoto}[1]{\IfFileExists{figures/#1}{\includegraphics[height=58mm]{figures/#1}}{\photo{58mm}{#1}}}
+
 % Boxes for the dataflow diagrams
 \tikzset{
   blk/.style={draw, rounded corners=2pt, fill=blue!6, align=center,
@@ -92,7 +95,7 @@
 Cadence, the number of pedal revolutions per minute (rpm), is one of the main
 numbers a cyclist trains with, but a dedicated cadence sensor needs a magnet on
 the crank or a sensor pod on the crank arm. We measure it instead with an
-ADXL335 three-axis analogue accelerometer strapped to the rider's calf. With
+ADXL335 three-axis analogue accelerometer taped to the rider's calf. With
 the X axis along the shin, the sensor reads about \SI{-1}{g} when the leg is
 upright. As the foot goes round, the shin tilts forward and back once per
 revolution, so the projection of gravity on the X axis swings once per pedal
@@ -144,19 +147,20 @@ of the line), and the three channels of \texttt{record.py} use
 
 \begin{figure}[htbp]
   \centering
-  \begin{minipage}{0.32\linewidth}\centering
-    \photo{45mm}{photo: ADXL335 strapped to the calf, X axis along the shin}\\[2pt]
-    \small (a) sensor on the calf
+  \begin{minipage}[b]{0.31\linewidth}\centering
+    \setupphoto{photo_frank.jpg}\\[2pt]
+    \small (a) Frank, the model
   \end{minipage}\hfill
-  \begin{minipage}{0.32\linewidth}\centering
-    \photo{45mm}{photo: Uno and breadboard wiring}\\[2pt]
-    \small (b) Arduino wiring
+  \begin{minipage}[b]{0.31\linewidth}\centering
+    \setupphoto{photo_calf.jpg}\\[2pt]
+    \small (b) the ADXL335 on the calf
   \end{minipage}\hfill
-  \begin{minipage}{0.32\linewidth}\centering
-    \photo{45mm}{photo: rider on the bike with the laptop}\\[2pt]
-    \small (c) the complete setup
+  \begin{minipage}[b]{0.31\linewidth}\centering
+    \setupphoto{photo_rollers.jpg}\\[2pt]
+    \small (c) the bike on the rollers
   \end{minipage}
-  \caption{The experimental setup.}
+  \caption{The experimental setup. The ADXL335 sits on a small breadboard
+           taped to the calf, with X along the shin.}
   \label{fig:t1_photos}
 \end{figure}
 
@@ -528,7 +532,7 @@ without a stroke. Around the bump just before it, two readings rose to
 cadence, so the two have to be traded against each other.
 
 \paragraph{Fixed threshold and calibration.} The \SI{\pm0.2}{g}
-threshold suits this sensor position and rider. A different strap
+threshold suits this sensor position and rider. A different mounting
 position changes the swing, so a threshold that follows the running
 amplitude would be more robust. The sensor is ratiometric to its
 \SI{3.3}{V} supply but is read against the \SI{5}{V} USB supply, so the
