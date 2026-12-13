@@ -1,0 +1,592 @@
+% =====================================================================
+%  DSP Assignment 3 — IIR Filters
+%  Group report (one submission).
+%  Compiles on its own (figures/ and code/ next to this file), from report/
+%  in the repo, or from the repo root (e.g. on Overleaf).
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+
+% ---------- Packages ----------
+\usepackage[margin=2.3cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{textcomp}
+\usepackage{amsmath,amssymb}
+\usepackage{siunitx}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds,calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage[section]{placeins}  % keeps figures inside their own section
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+\usepackage[nameinlink]{cleveref}
+
+\graphicspath{{figures/}{../Assignment3/Assigment3/}{Assignment3/Assigment3/}}
+\sisetup{retain-explicit-plus}
+
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.8}
+\renewcommand{\textfraction}{0.1}
+\renewcommand{\floatpagefraction}{0.92}
+\makeatletter\setlength{\@fptop}{0pt}\makeatother
+\setlength{\parskip}{4pt}
+
+% Python listings
+\lstset{
+  language=Python,
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  commentstyle=\color{green!40!black}\itshape,
+  stringstyle=\color{orange!70!black},
+  numbers=left, numberstyle=\tiny\color{gray},
+  frame=single, breaklines=true, showstringspaces=false,
+  columns=fullflexible, keepspaces=true,
+  literate={µ}{{\textmu}}1 {±}{{$\pm$}}1 {–}{{--}}1 {→}{{$\to$}}1
+}
+
+% Text the authors still have to write themselves. Must be gone before submission
+\newcommand{\fillin}[1]{\textcolor{red}{\textbf{[TO COMPLETE: #1]}}}
+
+% Placeholder frame for a photo that still has to be inserted
+\newcommand{\photo}[2]{%
+  \fbox{\begin{minipage}[c][#1][c]{\dimexpr\linewidth-2\fboxsep-2\fboxrule}
+    \centering\fillin{#2}\end{minipage}}}
+
+% Boxes for the dataflow diagrams
+\tikzset{
+  blk/.style={draw, rounded corners=2pt, fill=blue!6, align=center,
+              font=\small, minimum height=10mm, inner sep=4pt},
+  hw/.style={blk, fill=orange!12},
+  store/.style={blk, fill=gray!12, rounded corners=0pt},
+  flow/.style={-{Stealth[length=2.2mm]}, thick},
+  lab/.style={font=\scriptsize, align=center},
+}
+
+% ---------- Title ----------
+\title{\textbf{Digital Signal Processing}\\[4pt]
+       Assignment 3: IIR Filters\\[2pt]
+       \large A Real-Time Cycling Cadence Meter from a Calf-Mounted Accelerometer}
+\author{%
+  Patrick Connolly (2777107C)\\
+  Zabiallah Azar (2893681A)}
+\date{}
+
+
+% =====================================================================
+\begin{document}
+\maketitle
+
+\begin{center}
+  \textbf{Demo video:} \url{https://youtu.be/0iubU2GmUV8}
+\end{center}
+
+% =====================================================================
+\section*{Task 1: The Measurement Problem and Filter Design}
+\label{sec:task1}
+
+\paragraph{Problem.}
+Cadence, the number of pedal revolutions per minute (rpm), is one of the main
+numbers a cyclist trains with, but a dedicated cadence sensor needs a magnet on
+the crank or a sensor pod on the crank arm. We measure it instead with an
+ADXL335 three-axis analogue accelerometer strapped to the rider's calf. With
+the X axis along the shin, the sensor reads about \SI{-1}{g} when the leg is
+upright. As the foot goes round, the shin tilts forward and back once per
+revolution, so the projection of gravity on the X axis swings once per pedal
+stroke. Counting these swings gives the cadence. We chose the calf rather than
+the crank arm because the Arduino has to stay tethered to the laptop over USB
+for pyFirmata2, and a cable on a rotating crank would wrap round it.
+
+The raw X signal is not usable as it is. It sits on a \SI{-1}{g} gravity
+offset that drifts with posture, it contains the 2nd and 3rd harmonics of the
+cadence (the leg's motion is not a pure sine), and it carries vibration and
+bumps from the bike, such as the \SI{-3}{g} spike at \SI{64.5}{\second} in
+\cref{fig:t4_filtered}. A peak detector on the raw signal would count bumps
+and harmonics as strokes. The problem therefore needs a band-pass filter that
+removes the DC offset and drift below the slowest cadence and the harmonics
+and vibration above the fastest.
+
+\paragraph{Setup.}
+The ADXL335 is powered from the Uno's \SI{3.3}{V} pin and its X, Y and Z
+outputs go to A0, A1 and A2. The Uno runs the stock StandardFirmata, and
+pyFirmata2 delivers each sample to a Python callback. The meter only needs X,
+the other two axes are recorded for the analysis. AREF is left unconnected,
+because StandardFirmata uses the default \SI{5}{V} reference and \SI{3.3}{V}
+on AREF would short against it. We recorded the ride and the demo on a set of rollers, which
+keeps the bike in one place so that the Arduino can stay connected to the
+laptop over USB.
+\Cref{fig:t1_photos} shows the setup and \cref{fig:t1_hw,fig:t1_sw} the
+dataflow.
+
+\paragraph{Calibration and sampling rate.}
+The ADXL335 output is \SI{1.65}{V} at \SI{0}{g} and changes by about
+\SI{330}{mV/g}. We flashed a calibration sketch, read each axis pointing
+straight up and straight down with \SI{3.3}{V} on AREF, and scaled the counts
+by $3.3/5$ to the \SI{5}{V} reference that StandardFirmata uses. With $v$ the
+pyFirmata2 reading (counts$/1023$) and $c_\pm$ the counts at $\pm$\SI{1}{g},
+\begin{equation}
+  x = \frac{2\cdot1023\,v - c_- - c_+}{c_+ - c_-}\;\text{[g]},
+  \qquad (c_-, c_+)_X = (267, 403).
+  \label{eq:tog}
+\end{equation}
+This gives 68 counts per $g$, so one ADC step is \SI{0.015}{g}. We sample at
+$f_s=\SI{500}{Hz}$. A pedal stroke is around \SI{1}{Hz}, so this is far more
+than the signal needs, but it is free: pyFirmata2 needs a whole number of
+milliseconds, and a Firmata analogue message is 3 bytes, i.e.\ 30 bits on the
+57600 baud line. One channel at \SI{500}{Hz} uses \SI{15}{kbit/s} (\SI{26}{\percent}
+of the line), and the three channels of \texttt{record.py} use
+\SI{45}{kbit/s} (\SI{78}{\percent}), which caps three channels at about
+\SI{640}{Hz}. A high rate also keeps vibration well below the
+\SI{250}{Hz} Nyquist frequency, so it cannot alias into the cadence band.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{minipage}{0.32\linewidth}\centering
+    \photo{45mm}{photo: ADXL335 strapped to the calf, X axis along the shin}\\[2pt]
+    \small (a) sensor on the calf
+  \end{minipage}\hfill
+  \begin{minipage}{0.32\linewidth}\centering
+    \photo{45mm}{photo: Uno and breadboard wiring}\\[2pt]
+    \small (b) Arduino wiring
+  \end{minipage}\hfill
+  \begin{minipage}{0.32\linewidth}\centering
+    \photo{45mm}{photo: rider on the bike with the laptop}\\[2pt]
+    \small (c) the complete setup
+  \end{minipage}
+  \caption{The experimental setup.}
+  \label{fig:t1_photos}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[node distance=9mm and 9mm]
+    \node[hw] (acc) {ADXL335\\on the calf};
+    \node[hw, right=20mm of acc] (adc) {Arduino Uno\\10-bit ADC, \SI{5}{V} ref.\\StandardFirmata};
+    \node[blk, right=21mm of adc] (thr) {pyFirmata2\\serial thread};
+    \node[blk, right=10mm of thr] (cb) {\texttt{callback()}\\in \texttt{main.py}};
+    \draw[flow] (acc) -- node[lab, above] {X: A0\\(Y, Z: A1, A2)} (adc);
+    \draw[flow] (adc) -- node[lab, above] {USB serial\\57600 baud} node[lab, below] {every \SI{2}{ms}} (thr);
+    \draw[flow] (thr) -- node[lab, above] {0\,..\,1} (cb);
+    \node[hw, below=8mm of adc, fill=gray!8] (cal) {\texttt{adxl335\_cal}\\sketch (once)};
+    \draw[flow, dashed] (cal) -- node[lab, right] {calibration\\counts at $\pm$\SI{1}{g}} (adc);
+  \end{tikzpicture}
+  \caption{Dataflow of the acquisition. The calibration sketch is flashed
+           once to measure the ADC counts at $\pm$\SI{1}{g}, then
+           StandardFirmata is flashed back.}
+  \label{fig:t1_hw}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[node distance=7mm and 7mm]
+    % offline design path
+    \node[store] (rec) {\texttt{record.py}\\$\rightarrow$ \texttt{ride.npz}};
+    \node[blk, right=of rec] (des) {\texttt{design.py}\\\texttt{butter(2, (0.7, 2.2))}};
+    \node[store, right=of des] (sos) {SOS\\coefficients};
+    \draw[flow] (rec) -- (des);
+    \draw[flow] (des) -- (sos);
+    % realtime path
+    \node[blk, below=16mm of rec] (in) {sample\\$v\in[0,1]$};
+    \node[blk, right=of in] (g) {\texttt{to\_g}};
+    \node[blk, right=of g] (s1) {biquad 1};
+    \node[blk, right=of s1] (s2) {biquad 2};
+    \node[blk, right=of s2] (det) {hysteresis\\$\pm$\SI{0.2}{g}};
+    \node[blk, right=of det] (rpm) {rpm\\$=60f_s/\Delta n$};
+    \draw[flow] (in) -- (g);
+    \draw[flow] (g) -- node[lab, above] {$x$} (s1);
+    \draw[flow] (s1) -- (s2);
+    \draw[flow] (s2) -- node[lab, above] {$y$} (det);
+    \draw[flow] (det) -- (rpm);
+    \draw[flow, dashed] (sos) -- ([yshift=6mm]$(s1.north)!0.5!(s2.north)$) -- +(0,-6mm);
+    \node[store, below=9mm of s2] (buf) {list \texttt{new}\\$(x, y)$};
+    \draw[flow] (g.south) |- ([yshift=-3mm]buf.west);
+    \draw[flow] (s2) -- (buf);
+    \node[blk, below=9mm of in] (chk) {\texttt{check\_timing()}\\every $f_s$ samples};
+    \node[blk, below=30mm of rpm, fill=green!8] (ani) {\texttt{FuncAnimation}\\every \SI{50}{ms}:\\plot + rpm + status};
+    \node[font=\scriptsize, below=0mm of ani] {GUI thread};
+    \draw[flow] (buf.south) |- ([yshift=2mm]ani.west);
+    \draw[flow] (rpm) -- (ani.north);
+    \draw[flow] (chk.south) |- node[lab, pos=0.75, below] {status, warning} ([yshift=-3mm]ani.west);
+    \begin{scope}[on background layer]
+      \node[draw=blue!40, dashed, rounded corners, inner sep=3mm,
+            fit=(in)(rpm)(buf)(chk), label={[font=\scriptsize]above left:pyFirmata2 thread, per sample}] {};
+    \end{scope}
+  \end{tikzpicture}
+  \caption{Dataflow of the software. The filter is designed once, offline,
+           from a recorded ride. In real time each sample is converted to
+           $g$, filtered by two second order sections and passed through the
+           stroke detector inside pyFirmata2's callback. The plot runs on the
+           GUI timer and only collects what the callback has left in a list.}
+  \label{fig:t1_sw}
+\end{figure}
+
+\FloatBarrier % figures 1-3 go before the next paragraph, never inside it
+\paragraph{Filter response.}
+We recorded a \SI{90}{s} ride with \texttt{record.py} (\num{44952} samples per
+axis, \SI{499.5}{Hz}) and designed the filter against it in
+\texttt{design.py}. \Cref{fig:t1_spectrum} shows its spectrum: the cadence
+fundamental peaks at \SI{1.46}{Hz} (\SI{87}{rpm}), with the 2nd harmonic at
+\SI{2.91}{Hz} \SI{12}{dB} lower and the 3rd at \SI{4.37}{Hz} \SI{22}{dB} lower.
+The required response is therefore a band-pass from the slowest to the
+fastest cadence we want to read. We chose \SIrange{0.7}{2.2}{Hz}, i.e.\
+\SIrange{42}{132}{rpm}, which covers everything from slow climbing to
+spinning. We used a Butterworth filter because its maximally flat pass band
+gives the same swing amplitude at every cadence, so one fixed detection
+threshold works across the range. A second order band-pass design
+(\texttt{butter(2, (0.7, 2.2), "bandpass", fs=500, output="sos")}) is a
+4th order filter made of two second order sections:
+\begin{equation}
+  \begin{aligned}
+    H_1(z) &= \num{8.7656e-5}\,\frac{1 + 2z^{-1} + z^{-2}}{1 - 1.980653\,z^{-1} + 0.981244\,z^{-2}},\\
+    H_2(z) &= \frac{1 - 2z^{-1} + z^{-2}}{1 - 1.992208\,z^{-1} + 0.992307\,z^{-2}}.
+  \end{aligned}
+  \label{eq:sos}
+\end{equation}
+The double zero of $H_2$ at $z=1$ makes the gain at DC exactly zero, so
+gravity is removed completely, and the double zero of $H_1$ at $z=-1$ does
+the same at Nyquist. The poles have radii 0.9906 and 0.9962, close to the unit
+circle because the band is narrow compared with $f_s$. We kept the order low
+because a band this narrow already has a long group delay
+(\cref{fig:t1_spectrum}, bottom): \SI{0.42}{s} at \SI{1}{Hz} and
+\SI{0.62}{s} at the lower edge. A higher order would cut the harmonics more
+steeply but delay the cadence reading further and ring for longer after a
+change. \Cref{tab:gain} lists the gain at the frequencies that matter.
+
+\begin{table}[!htb]
+  \centering
+  \caption{Gain of the band-pass at selected frequencies.}
+  \label{tab:gain}
+  \begin{tabular}{@{}llr@{}}
+    \toprule
+    Frequency & Meaning & Gain \\
+    \midrule
+    \SI{0}{Hz}      & gravity                       & $-\infty$ \\
+    \SI{0.2}{Hz}    & posture drift                 & \SI{-28.0}{dB} \\
+    \SI{0.7}{Hz}    & lower edge, \SI{42}{rpm}      & \SI{-3.0}{dB} \\
+    \SI{1.0}{Hz}--\SI{1.46}{Hz} & \SIrange{60}{87}{rpm} & \SI{-0.1}{dB} to \SI{0.0}{dB} \\
+    \SI{2.2}{Hz}    & upper edge, \SI{132}{rpm}     & \SI{-3.0}{dB} \\
+    \SI{2.91}{Hz}   & 2nd harmonic of \SI{87}{rpm}  & \SI{-8.6}{dB} \\
+    \SI{4.37}{Hz}   & 3rd harmonic of \SI{87}{rpm}  & \SI{-17.1}{dB} \\
+    \SI{10}{Hz}     & vibration                     & \SI{-32.7}{dB} \\
+    \SI{50}{Hz}     & vibration, mains pick-up      & \SI{-61.5}{dB} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.8\linewidth]{design_spectrum.pdf}
+  \caption{Top: spectrum of the X axis of the ride (DC omitted), normalised to
+           its peak, with the magnitude response of the band-pass. The top
+           axis gives the frequency in rpm. Bottom: group delay of the
+           band-pass.}
+  \label{fig:t1_spectrum}
+\end{figure}
+
+% =====================================================================
+\section*{Task 2: Real-Time IIR Filter Class}
+\label{sec:task2}
+
+\paragraph{Implementation.}
+\texttt{iir.py} holds two short classes. \texttt{IIR2Filter} is one second
+order section in Direct Form II, which keeps a single delay line $w$:
+\begin{equation}
+  w[n] = x[n] - a_1 w[n-1] - a_2 w[n-2], \qquad
+  y[n] = b_0 w[n] + b_1 w[n-1] + b_2 w[n-2].
+  \label{eq:df2}
+\end{equation}
+\texttt{IIRFilter} takes the SOS array from \texttt{butter} and builds one
+\texttt{IIR2Filter} per row. Its \texttt{dofilter} passes the sample through
+the sections in turn and returns the output, so the filter is scalar in,
+scalar out, and nothing in the real-time path uses \texttt{lfilter},
+\texttt{sosfilt} or any array operation. Cascading second order sections
+rather than running one 4th order difference equation matters here because
+the poles are within 0.004 of the unit circle: rounding errors in the
+coefficients of a single high order polynomial would move them much more than
+in two separate biquads.
+
+\paragraph{Unit tests.}
+\texttt{test\_iir.py} tests the class on the cadence band-pass itself and runs
+with \texttt{python -m unittest}. Both tests pass.
+The time domain test filters a unit impulse followed by \SI{10}{s} of zeros
+sample by sample and compares it with scipy's \texttt{sosfilt} as a
+reference, which must agree to $10^{-12}$. This checks the difference
+equation, the order of the sections and the delay line. The frequency domain
+test filters sines at \SIlist{0.2;1.5;10;50}{Hz}, one below, one inside and
+two above the band, for \SI{30}{s}. The amplitude of the last \SI{10}{s},
+after the transient, is computed from its RMS and must match $|H(f)|$ from
+\texttt{sosfreqz} to within \SI{1}{\percent}, which checks the gain in the
+pass band and in both stop bands.
+\texttt{sosfilt} and \texttt{sosfreqz} only appear in the tests, as
+references.
+
+\paragraph{Benchmark.}
+\texttt{benchmark.py} runs \num{50000} samples of noise, as Python floats like
+pyFirmata2 delivers them, through the two-section chain with four versions of
+the second order section. Each version must give the same output as
+\texttt{iir.py} before it is timed. \Cref{tab:bench} shows the best of five
+runs (Python 3.13 on Linux).
+
+\begin{table}[htbp]
+  \centering
+  \caption{Time per sample for the two-section chain. The sampling interval is
+           \SI{2000}{\micro s}.}
+  \label{tab:bench}
+  \begin{tabular}{@{}lr@{}}
+    \toprule
+    Approach & Time per sample \\
+    \midrule
+    Direct Form II, coefficients in numpy arrays and indexed  & \SI{1.19}{\micro s} \\
+    Direct Form II, coefficients as numpy scalars             & \SI{0.77}{\micro s} \\
+    Direct Form I, Python floats                              & \SI{0.33}{\micro s} \\
+    Direct Form II, Python floats (\texttt{iir.py})           & \SI{0.28}{\micro s} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\FloatBarrier
+The fastest version is four times faster than indexing numpy arrays. Every
+\texttt{self.a[1]} on a numpy array creates a new numpy scalar object, and
+arithmetic on numpy scalars goes through numpy's type dispatch, which costs
+far more than the multiplication itself when there is only one number to
+process. Converting the coefficients to plain floats once in the constructor
+removes both. Direct Form II then beats Direct Form I because it reads and
+updates two state variables per section instead of four. All four versions
+are well within the \SI{2}{ms} budget, but the saving leaves the callback
+free for the detector and the timing check.
+
+% =====================================================================
+\section*{Task 3: Timing Checks and Pipeline Optimisation}
+\label{sec:task3}
+
+\paragraph{Runtime check.}
+\texttt{main.py} times every call of its callback with
+\texttt{time.perf\_counter()} and keeps the total and the longest time. Once
+every $f_s=500$ samples, \texttt{check\_timing()} compares the time since the
+previous check with the \SI{1}{s} that 500 samples should take, which gives
+the true sampling rate, and computes the mean callback time. Both are shown
+in the plot title. If the longest callback in that second exceeded the
+\SI{2}{ms} sampling interval, or the measured rate is more than
+\SI{5}{\percent} off \SI{500}{Hz}, the title turns red and a warning is
+printed to the console. The first second is skipped, since it includes the
+start-up. Running the same callback code offline over the recorded ride gives
+a mean of \SI{0.6}{\micro s} per sample and a longest call of
+\SI{437}{\micro s}, which is the operating system pre-empting the thread
+rather than the code. During the live demo the title showed
+a sampling rate of \SI{500}{Hz} and a mean callback time of \SI{2}{\micro s},
+with the longest call at \SI{11}{\micro s}, against a \SI{2000}{\micro s}
+sampling interval. The callback therefore uses \SI{0.1}{\percent} of
+the interval on average and under \SI{1}{\percent} at worst.
+
+\paragraph{Why checking the sampling rate is essential.}
+Every number in a digital filter is relative to $f_s$. The coefficients in
+\cref{eq:sos} put the band edges at $0.7/500$ and $2.2/500$ of the sampling
+rate, not at \SI{0.7}{Hz} and \SI{2.2}{Hz}. If the samples really arrived at
+\SI{450}{Hz}, the same coefficients would give a band of
+\SIrange{0.63}{1.98}{Hz}, and nothing in the output would show it. The
+cadence is also computed from a sample count, $\text{rpm} = 60f_s/\Delta n$,
+so any error in $f_s$ goes straight into the reading. Finally, if the callback
+takes longer than the sampling interval, samples queue up in the serial
+buffer faster than they are processed. The delay then grows without limit
+until the buffer overflows and samples are lost, after which the samples are
+no longer evenly spaced at all and the assumption behind every digital filter,
+uniform sampling, is broken. Because pyFirmata2 receives the samples over
+USB, none of this is visible from inside the callback unless it is measured.
+
+\paragraph{Pipeline optimisation.}
+The meter only enables reporting on A0, which uses \SI{26}{\percent} of the
+serial line instead of the \SI{78}{\percent} that all three axes need. The
+callback is constant time and scalar: one conversion (\cref{eq:tog}), two
+biquads, two comparisons and one list append, all on Python floats, with the
+filter designed once at import and never in the loop. Plotting is kept out of
+it, because drawing a frame takes milliseconds and cannot run per sample. The
+callback only appends $(x, y)$ to a list, and a \texttt{FuncAnimation} timer
+redraws every \SI{50}{ms} with the roughly 25 new samples at once. It swaps in
+an empty list before reading the old one, so samples that arrive while it
+draws are kept for the next frame instead of being lost. \SI{20}{frames/s} is
+smooth for a \SI{10}{s} scrolling window, and the cadence text only changes
+once per stroke anyway.
+
+% =====================================================================
+\section*{Task 4: Results and Critical Analysis}
+\label{sec:task4}
+
+\paragraph{Real-time demo.}
+The video (\url{https://youtu.be/0iubU2GmUV8}) shows \texttt{main.py} running
+during a ride. The raw and filtered X signals scroll together, with the
+\SI{\pm0.2}{g} detection thresholds as dotted lines, the cadence in large
+digits and the timing status in the title. The video starts with steady pedalling and a
+steady cadence reading. The raw signal (blue) is noisy, while the filtered one
+(orange) is a smooth wave with one cycle per stroke. When the pedalling slows
+the reading drops, and when it speeds up again the reading rises past
+\SI{70}{rpm} to between \SI{80}{rpm} and \SI{90}{rpm}. There are no false
+readings in the video, and with the timings in Task 3 the timing warning
+never triggered.
+
+\paragraph{Filtered against raw.}
+\Cref{fig:t4_filtered} compares the raw and filtered X axis of the recorded
+ride, filtered sample by sample with the real-time class. The raw signal has a
+mean of \SI{-1.09}{g} from gravity, the filtered one \SI{-0.0006}{g}. The
+filtered signal is a clean wave of about \SI{\pm1.15}{g} (5th to 95th
+percentile), one cycle per stroke, centred on zero. The filter lowers the 2nd harmonic
+relative to the fundamental from \SI{-12}{dB} to \SI{-22}{dB}. The bump at
+\SI{64.5}{s} that drives the raw signal to \SI{-3}{g} only raises the filtered
+wave for a stroke or two.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.8\linewidth]{design_filtered.pdf}
+  \caption{Raw and filtered X axis of the \SI{90}{s} ride (top) and a zoom on
+           \SIrange{55}{70}{s} (bottom), which includes a bump at about
+           \SI{64.5}{s} and a short pause in pedalling.}
+  \label{fig:t4_filtered}
+\end{figure}
+
+\FloatBarrier
+\paragraph{Cadence.}
+Running the meter's detector offline over the same recording finds 113
+strokes in \SI{89.9}{s}, an average of \SI{75.4}{rpm}. \Cref{fig:t4_rpm}
+shows the reading stroke by stroke. The rider builds up from about
+\SI{63}{rpm} to \SI{87}{rpm}, with medians of \SI{67}{rpm}, \SI{77}{rpm} and
+\SI{87}{rpm} in the three thirds of the ride. The last third agrees with the
+\SI{87}{rpm} spectral peak of \cref{fig:t1_spectrum}, which is dominated by
+the fastest and strongest pedalling.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[width=0.8\linewidth, height=55mm,
+                 xlabel={time (s)}, ylabel={cadence (rpm)},
+                 xmin=0, xmax=90, ymin=0, ymax=110, grid=major,
+                 grid style={gray!25}]
+      \addplot[only marks, mark=*, mark size=1.2pt, blue!70!black] coordinates {
+(0.348,0.0) (1.048,85.7) (1.980,64.4) (2.940,62.5) (3.890,63.2) (4.872,61.1) (5.830,62.6) 
+(6.768,64.0) (7.706,64.0) (8.624,65.4) (9.564,63.8) (10.478,65.6) (11.384,66.2) (12.316,64.4) 
+(13.204,67.6) (14.106,66.5) (15.020,65.6) (15.894,68.7) (16.776,68.0) (17.662,67.7) (18.542,68.2) 
+(19.434,67.3) (20.326,67.3) (21.248,65.1) (22.148,66.7) (23.030,68.0) (23.898,69.1) (24.770,68.8) 
+(25.630,69.8) (26.512,68.0) (27.374,69.6) (28.242,69.1) (29.118,68.5) (29.974,70.1) (30.846,68.8) 
+(31.718,68.8) (32.590,68.8) (33.448,69.9) (34.314,69.3) (35.186,68.8) (36.010,72.8) (36.912,66.5) 
+(37.694,76.7) (38.462,78.1) (39.256,75.6) (40.076,73.2) (40.936,69.8) (41.852,65.5) (42.734,68.0) 
+(43.716,61.1) (44.642,64.8) (45.476,71.9) (46.310,71.9) (47.084,77.5) (47.866,76.7) (48.650,76.5) 
+(49.340,87.0) (50.026,87.5) (50.712,87.5) (51.400,87.2) (52.096,86.2) (52.784,87.2) (53.482,86.0) 
+(54.184,85.5) (54.886,85.5) (55.590,85.2) (56.276,87.5) (56.978,85.5) (57.694,83.8) (58.412,83.6) 
+(59.114,85.5) (59.816,85.5) (60.492,88.8) (61.220,82.4) (61.936,83.8) (62.654,83.6) (63.334,88.2) 
+(63.966,94.9) (64.594,95.5) (65.282,87.2) (66.392,54.1) (67.998,37.4) (68.846,70.8) (69.630,76.5) 
+(70.422,75.8) (71.168,80.4) (71.928,78.9) (72.632,85.2) (73.328,86.2) (74.028,85.7) (74.744,83.8) 
+(75.452,84.7) (76.144,86.7) (76.836,86.7) (77.544,84.7) (78.220,88.8) (78.908,87.2) (79.584,88.8) 
+(80.248,90.4) (80.924,88.8) (81.600,88.8) (82.296,86.2) (82.966,89.6) (83.648,88.0) (84.346,86.0) 
+(85.028,88.0) (85.716,87.2) (86.412,86.2) (87.100,87.2) (87.782,88.0) (88.480,86.0) (89.162,88.0) 
+(89.840,88.5)
+      };
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Cadence reading at each detected stroke when the detector of
+           \texttt{main.py} runs over the recorded ride. The first
+           two strokes are the filter's start-up transient, and the dip at
+           \SIrange{66}{68}{s} is the pause in pedalling.}
+  \label{fig:t4_rpm}
+\end{figure}
+
+\FloatBarrier
+\paragraph{Critical analysis.}
+The meter works: from a single accelerometer axis it produces a steady
+cadence that follows the rider, the real-time cost is around
+\SI{2}{\micro s} of a \SI{2000}{\micro s} budget, and the band-pass turns a
+signal with a gravity offset, harmonics and bumps into one wave per stroke.
+It has clear limits, though, which are discussed below.
+
+\paragraph{Start-up transient.} The filter starts from zero state while
+the input is already at \SI{-1}{g}. The step rings through the
+band-pass and produces two false strokes in the first second, read
+as \SI{86}{rpm} while the rider was at about \SI{63}{rpm}. Initialising
+the delay lines to the steady state for the first sample, or
+ignoring the first two seconds, would remove it.
+
+\paragraph{Harmonics at low cadence.} Two sections give shallow skirts:
+the 2nd harmonic of \SI{87}{rpm} is only \SI{8.6}{dB} down. Below
+\SI{66}{rpm} the 2nd harmonic falls inside the pass band (below
+\SI{2.2}{Hz}) and is not attenuated at all. Apart from the pause, our ride
+never went below \SI{61}{rpm} and its harmonic is \SI{12}{dB} under the
+fundamental, so the \SI{\pm0.2}{g} hysteresis held, but a rider
+with a less smooth stroke, or a slow climb, could be double counted.
+A filter whose band follows the measured cadence would solve this.
+
+\paragraph{Latency.} The group delay of \SIrange{0.28}{0.62}{s} in the
+band, plus the stroke period itself, means the display lags a change
+in cadence by one to two seconds. That is acceptable for a training
+display, which riders read as an average, but it rules out the meter
+for anything faster.
+
+\paragraph{Pauses and bumps.} The short pause at about \SI{66}{s} shows up
+as \SI{54}{rpm} and \SI{37}{rpm} instead of zero, probably because the
+filter keeps ringing and the leg still moves a little, and the meter only gives up after \SI{2}{s}
+without a stroke. Around the bump just before it, two readings rose to
+\SI{95}{rpm}. Shortening the timeout would set a higher minimum
+cadence, so the two have to be traded against each other.
+
+\paragraph{Fixed threshold and calibration.} The \SI{\pm0.2}{g}
+threshold suits this sensor position and rider. A different strap
+position changes the swing, so a threshold that follows the running
+amplitude would be more robust. The sensor is ratiometric to its
+\SI{3.3}{V} supply but is read against the \SI{5}{V} USB supply, so the
+$g$ scale moves with the USB voltage. This does not affect the
+cadence, which only depends on timing.
+
+\paragraph{No ground truth.} We compared the meter with the spectrum of
+the same signal, not with an independent cadence sensor. Counting
+pedal strokes in the video, or riding with a commercial cadence
+sensor alongside, would give a proper error figure.
+
+% =====================================================================
+\section*{Conclusion}
+\label{sec:conclusion}
+
+A 4th order Butterworth band-pass from \SIrange{0.7}{2.2}{Hz}, built from two
+second order sections and run one sample at a time in pyFirmata2's callback,
+turns the X axis of a calf-mounted ADXL335 into a usable cadence signal. It
+removes gravity completely, attenuates the 2nd harmonic by a further
+\SI{10}{dB} at our cadence and suppresses vibration, and a hysteresis detector
+on its output reads the cadence stroke by stroke. Writing the sections with
+plain Python floats in Direct Form II made them four times faster than the
+numpy version, and the whole callback uses about a thousandth of the
+sampling interval, which the meter checks once a second while it runs. The
+main weaknesses are the start-up transient, the lag from the narrow band and
+the risk of counting harmonics at low cadence, which a tracking filter and an
+adaptive threshold would address.
+
+% =====================================================================
+\section*{Use of Generative AI}
+\label{sec:genai}
+
+\IfFileExists{genai.tex}{\input{genai.tex}}{\fillin{GenAI acknowledgement}}
+
+% =====================================================================
+\newpage
+\section*{Appendix: Python Code}
+\label{app:code}
+% Reads the scripts from code/ next to this file, or from the repo
+\newcommand{\codefile}[2][]{%
+  \subsection*{\texttt{\detokenize{#2}}}
+  \def\src{\if\relax\detokenize{#1}\relax #2\else #1\fi}%
+  \IfFileExists{code/#2}{\lstinputlisting{code/#2}}{%
+  \IfFileExists{Assignment3/Assigment3/\src}{\lstinputlisting{Assignment3/Assigment3/\src}}{%
+  \lstinputlisting{../Assignment3/Assigment3/\src}}}}
+
+\codefile{iir.py}
+\codefile{design.py}
+\codefile[cadence_meter.py]{main.py}  % main.py is cadence_meter.py in the repo
+\codefile{test_iir.py}
+\codefile{benchmark.py}
+\codefile{adxl335.py}
+\codefile{record.py}
+\codefile{realtime_scope.py}
+
+\subsection*{\texttt{src/adxl335\_cal/main.cpp} (Arduino calibration sketch)}
+\IfFileExists{code/adxl335_cal.cpp}{\lstinputlisting[language=C++]{code/adxl335_cal.cpp}}{%
+\IfFileExists{Assignment3/Assigment3/src/adxl335_cal/main.cpp}{\lstinputlisting[language=C++]{Assignment3/Assigment3/src/adxl335_cal/main.cpp}}{%
+\lstinputlisting[language=C++]{../Assignment3/Assigment3/src/adxl335_cal/main.cpp}}}
+
+\end{document}
