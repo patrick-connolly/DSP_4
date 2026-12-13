@@ -57,7 +57,7 @@
     \centering\fillin{#2}\end{minipage}}}
 
 % Setup photo from figures/, or a placeholder where the photos are not available
-\newcommand{\setupphoto}[1]{\IfFileExists{figures/#1}{\includegraphics[height=58mm]{figures/#1}}{\photo{58mm}{#1}}}
+\newcommand{\setupphoto}[1]{\IfFileExists{figures/#1}{\includegraphics[height=58mm]{figures/#1}}{\photo{58mm}{photo \detokenize{#1}}}}
 
 % Boxes for the dataflow diagrams
 \tikzset{
